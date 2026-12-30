@@ -40,12 +40,23 @@ class LineCounter:
         return side(prev, cur, self.a) * side(prev, cur, self.b) <= 0
 
 
-def save_line(path, a, b, width, height):
-    line = [a[0] / width, a[1] / height, b[0] / width, b[1] / height]
+def save_setup(path, zone, line, width, height):
+    def scaled(points):
+        return [[x / width, y / height] for x, y in points]
+
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps({"line": line}))
+    Path(path).write_text(json.dumps({"line": sum(scaled(line), []), "zone": scaled(zone)}))
 
 
-def load_line(path, width, height):
-    x1, y1, x2, y2 = json.loads(Path(path).read_text())["line"]
-    return (x1 * width, y1 * height), (x2 * width, y2 * height)
+def load_setup(path, width, height):
+    """Returns zone and line in pixels; either is None if the file does not have it."""
+    if not Path(path).exists():
+        return None, None
+    data = json.loads(Path(path).read_text())
+    zone, line = data.get("zone"), data.get("line")
+    if zone:
+        zone = [(x * width, y * height) for x, y in zone]
+    if line:
+        x1, y1, x2, y2 = line
+        line = [(x1 * width, y1 * height), (x2 * width, y2 * height)]
+    return zone or None, line or None

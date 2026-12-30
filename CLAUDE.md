@@ -16,7 +16,7 @@ From the repo root, inside a venv with `requirements.txt` installed. Options are
 
 ```bash
 python src/count_bags.py --video <file>
-python -m pytest -q
+python -m pytest -q tests
 python -m pytest -q tests/test_counting.py::test_counts_once_in_arrow_direction
 ```
 
@@ -24,11 +24,13 @@ Tests use a fake detector, so they need no weights, GPU or screen.
 
 ## How it works
 
-`count_bags.py` runs each frame through detect → track → count → draw. `run()` takes the detector
+`count_bags.py` runs each frame through crop to zone → detect → track → count → draw. `run()` takes the detector
 as a function, so another model can replace RF-DETR without touching the rest.
 
-- The line is drawn before the model loads. It is saved as fractions of the frame, so one file
-  works at any resolution of the same camera view.
+- The zone and line are drawn before the model loads. They are saved as fractions of the frame, so
+  one file works at any resolution of the same camera view.
+- `Zone` crops the frame to the polygon's bounding box before detection, so bags look larger to the
+  model. It then drops boxes mostly outside the polygon or covering most of it.
 - `LineCounter` follows the bottom centre of each box and counts a track ID once, only in the
   arrow direction and only between the line's ends.
 - RF-DETR uses stock COCO weights, which have no bag class. All classes are kept and overlapping
