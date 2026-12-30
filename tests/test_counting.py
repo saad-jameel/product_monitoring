@@ -4,7 +4,8 @@ import pytest
 import supervision as sv
 
 import line_picker
-from count_bags import run
+import count_bags
+from count_bags import get_line, run
 from line_counter import LineCounter, load_line, save_line
 
 DOWN = ((100, 50), (0, 50))
@@ -87,3 +88,26 @@ def test_run_counts_moving_bags_through_missed_frames(tmp_path):
     assert run(video, ((200, 360), (200, 0)), detect, out, 0.25) == 3
     cap = cv2.VideoCapture(str(out))
     assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == 120
+
+
+def test_line_is_drawn_once_then_reused_until_redraw(tmp_path, monkeypatch):
+    f, frame, drawn = tmp_path / "line.json", np.zeros((100, 200, 3), np.uint8), []
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(count_bags, "pick_line", lambda _: drawn.append(1) or ((20, 10), (100, 50)))
+    get_line(frame, f)
+    assert get_line(frame, f) == ((20, 10), (100, 50)) and len(drawn) == 1
+    get_line(frame, f, redraw=True)
+    assert len(drawn) == 2
+
+
+def test_nothing_starts_without_a_line(tmp_path, monkeypatch):
+    f, frame = tmp_path / "line.json", np.zeros((100, 200, 3), np.uint8)
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(count_bags, "pick_line", lambda _: None)
+    with pytest.raises(SystemExit, match="nothing started"):
+        get_line(frame, f)
+    monkeypatch.delenv("DISPLAY")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(count_bags.sys, "platform", "linux")
+    with pytest.raises(SystemExit, match="no screen"):
+        get_line(frame, f)

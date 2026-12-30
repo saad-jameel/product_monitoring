@@ -1,5 +1,6 @@
 # python src/count_bags.py --video path/to/video.mp4
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -98,11 +99,26 @@ def run(video, line, detect, output, track_threshold, show=False):
     return counter.count
 
 
+def get_line(frame, line_file, redraw=False):
+    height, width = frame.shape[:2]
+    if Path(line_file).exists() and not redraw:
+        print(f"using saved line: {line_file} (--new-line to draw again)")
+        return load_line(line_file, width, height)
+    if sys.platform == "linux" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        sys.exit(f"no line at {line_file} and no screen to draw one: run --line-only on a computer with a screen")
+    line = pick_line(frame)
+    if line is None:
+        sys.exit("no line placed, nothing started")
+    save_line(line_file, *line, width, height)
+    print("line saved to", line_file)
+    return line
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--video", required=True)
     p.add_argument("--line-file", default="output/line.json")
-    p.add_argument("--use-saved-line", action="store_true", help="skip the drawing window")
+    p.add_argument("--new-line", action="store_true", help="draw again even if a line is saved")
     p.add_argument("--line-only", action="store_true", help="draw and save the line, then exit")
     p.add_argument("--size", default="small", choices=["nano", "small", "medium", "large"])
     p.add_argument("--threshold", type=float, default=0.1, help="lowest detection score kept")
@@ -116,18 +132,8 @@ def main():
     cap.release()
     if not ok:
         sys.exit(f"cannot read video: {args.video}")
-    height, width = frame.shape[:2]
 
-    if args.use_saved_line:
-        if not Path(args.line_file).exists():
-            sys.exit(f"no saved line at {args.line_file}")
-        line = load_line(args.line_file, width, height)
-    else:
-        line = pick_line(frame)
-        if line is None:
-            sys.exit("no line placed, nothing started")
-        save_line(args.line_file, *line, width, height)
-        print("line saved to", args.line_file)
+    line = get_line(frame, args.line_file, args.new_line or args.line_only)
     if args.line_only:
         return
 
