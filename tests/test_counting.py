@@ -5,8 +5,9 @@ import supervision as sv
 
 import line_picker
 import count_bags
-from count_bags import get_line, run
-from line_counter import LineCounter, load_line, save_line
+from count_bags import GREEN, GREY, RED, box_style, get_setup, run
+from line_counter import LineCounter, load_setup, save_setup
+from zone import Zone
 
 DOWN = ((100, 50), (0, 50))
 
@@ -39,75 +40,146 @@ def test_ignores_crossing_beyond_line_ends_and_untracked():
     assert c.count == 0
 
 
-def test_line_file_scales_to_other_resolution(tmp_path):
+ZONE = [(0, 0), (200, 0), (200, 100), (0, 100)]
+LINE = [(20, 10), (100, 50)]
+
+
+def test_setup_file_scales_to_other_resolution(tmp_path):
     f = tmp_path / "sub" / "line.json"
-    save_line(f, (192, 108), (960, 540), 1920, 1080)
-    a, b = load_line(f, 3840, 2160)
-    assert a == pytest.approx((384, 216)) and b == pytest.approx((1920, 1080))
+    save_setup(f, [(0, 0), (1920, 0), (960, 1080)], [(192, 108), (960, 540)], 1920, 1080)
+    zone, line = load_setup(f, 3840, 2160)
+    assert np.allclose(zone, [(0, 0), (3840, 0), (1920, 2160)])
+    assert np.allclose(line, [(384, 216), (1920, 1080)])
 
 
-def test_picker_returns_full_size_points_after_flip(monkeypatch):
-    keys = iter([255, ord("f"), 13])
-    state = {}
-    cv = line_picker.cv2
-    monkeypatch.setattr(cv, "namedWindow", lambda *a: None)
-    monkeypatch.setattr(cv, "imshow", lambda *a: None)
-    monkeypatch.setattr(cv, "destroyAllWindows", lambda: None)
-    monkeypatch.setattr(cv, "getWindowProperty", lambda *a: 1)
-    monkeypatch.setattr(cv, "setMouseCallback", lambda w, f: state.update(f=f))
+@pytest.fixture
+def window(monkeypatch):
+    def script(*events):
+        """Tuples are clicks, other values are keys."""
+        events, state, cv = list(events), {}, line_picker.cv2
+        for name in ("namedWindow", "imshow", "destroyAllWindows"):
+            monkeypatch.setattr(cv, name, lambda *a: None)
+        monkeypatch.setattr(cv, "getWindowProperty", lambda *a: 1)
+        monkeypatch.setattr(cv, "setMouseCallback", lambda w, f: state.update(f=f))
 
-    def wait(_):
-        if "done" not in state:
-            state["done"] = True
-            state["f"](cv.EVENT_LBUTTONDOWN, 100, 200, 0, None)
-            state["f"](cv.EVENT_LBUTTONDOWN, 300, 400, 0, None)
-        return next(keys)
+        def wait(_):
+            while isinstance(events[0], tuple):
+                state["f"](cv.EVENT_LBUTTONDOWN, *events.pop(0), 0, None)
+            return events.pop(0)
 
-    monkeypatch.setattr(cv, "waitKey", wait)
-    a, b = line_picker.pick_line(np.zeros((1440, 2560, 3), np.uint8))
-    assert (a, b) == ((600, 800), (200, 400))
+        monkeypatch.setattr(cv, "waitKey", wait)
+        return events
+    return script
 
 
-def test_run_counts_moving_bags_through_missed_frames(tmp_path):
+BIG = np.zeros((1440, 2560, 3), np.uint8)
+BIG_ZONE = [(0, 0), (2000, 0), (2000, 1200), (0, 1200)]
+
+
+def test_line_picker_flips_and_returns_full_size_points(window):
+    window((100, 200), (300, 400), ord("f"), 13)
+    assert line_picker.pick_line(BIG, BIG_ZONE) == [(600, 800), (200, 400)]
+
+
+def test_line_picker_refuses_line_outside_zone(window):
+    left = window((1100, 650), (1200, 700), 13, (100, 200), (300, 400), 13)
+    assert line_picker.pick_line(BIG, BIG_ZONE) == [(200, 400), (600, 800)]
+    assert not left
+
+
+def test_zone_picker_needs_three_points_and_undoes(window):
+    window((10, 10), (200, 10), 13, (500, 500), ord("u"), (200, 100), 13)
+    assert line_picker.pick_zone(BIG) == [(20, 20), (400, 20), (400, 200)]
+
+
+def test_zone_crops_shifts_and_drops_outside_boxes():
+    zone = Zone([(100, 50), (300, 50), (300, 250), (100, 250)], 400, 300)
+    seen = []
+
+    def detect(crop):
+        seen.append(crop.shape)
+        boxes = [[10, 10, 60, 90], [0, 0, 200, 200], [180, 180, 200, 200]]
+        return sv.Detections(xyxy=np.array(boxes, float), confidence=np.ones(3), class_id=np.zeros(3, int))
+
+    out = zone.detect(np.zeros((300, 400, 3), np.uint8), detect)
+    assert seen == [(200, 200, 3)]
+    assert out.xyxy.tolist() == [[110, 60, 160, 140], [280, 230, 300, 250]]
+
+
+def test_slanted_zone_drops_box_in_the_crop_but_outside_the_polygon():
+    zone = Zone([(0, 0), (200, 200), (0, 200)], 200, 200)
+    assert zone.keep(np.array([[10, 120, 50, 180], [150, 10, 190, 60]], float)).tolist() == [True, False]
+
+
+def test_box_colours_show_waiting_counted_and_missed():
+    c = LineCounter((0, 50), (100, 50))
+    feed(c, 1, (50, 40), (50, 60))
+    assert box_style(c, 1, (50, 60))[0] == GREEN
+    assert box_style(c, 2, (50, 40))[0] == GREY
+    assert box_style(c, 3, (50, 60))[0] == RED
+
+
+def test_run_counts_moving_bags_and_ignores_machine_outside_zone(tmp_path):
     video, out = tmp_path / "in.mp4", tmp_path / "out.mp4"
     w = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 24, (640, 360))
     for _ in range(120):
         w.write(np.zeros((360, 640, 3), np.uint8))
     w.release()
     frame_no = iter(range(120))
+    zone = [(0, 60), (640, 60), (640, 240), (0, 240)]
 
-    def detect(_):
+    def detect(crop):
+        assert crop.shape[:2] == (180, 640)
         n = next(frame_no)
         xs = [n * 5 - 150 * k for k in range(3)] if n % 6 else []
-        boxes = [[x, 100, x + 60, 220] for x in xs if 0 <= x <= 580]
-        if not boxes:
-            return sv.Detections.empty()
+        boxes = [[x, 40, x + 60, 160] for x in xs if 0 <= x <= 580]
+        boxes.append([n * 4, 0, n * 4 + 160, 420])
         return sv.Detections(xyxy=np.array(boxes, float), confidence=np.full(len(boxes), 0.3),
                              class_id=np.zeros(len(boxes), int))
 
-    assert run(video, ((200, 360), (200, 0)), detect, out, 0.25) == 3
+    assert run(video, zone, ((200, 240), (200, 60)), detect, out, 0.25) == 3
     cap = cv2.VideoCapture(str(out))
     assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == 120
 
 
-def test_line_is_drawn_once_then_reused_until_redraw(tmp_path, monkeypatch):
-    f, frame, drawn = tmp_path / "line.json", np.zeros((100, 200, 3), np.uint8), []
+@pytest.fixture
+def drawn(monkeypatch):
+    calls = []
     monkeypatch.setenv("DISPLAY", ":0")
-    monkeypatch.setattr(count_bags, "pick_line", lambda _: drawn.append(1) or ((20, 10), (100, 50)))
-    get_line(frame, f)
-    assert get_line(frame, f) == ((20, 10), (100, 50)) and len(drawn) == 1
-    get_line(frame, f, redraw=True)
-    assert len(drawn) == 2
+    monkeypatch.setattr(count_bags, "pick_zone", lambda _: calls.append("zone") or ZONE)
+    monkeypatch.setattr(count_bags, "pick_line", lambda *_: calls.append("line") or LINE)
+    return calls
 
 
-def test_nothing_starts_without_a_line(tmp_path, monkeypatch):
-    f, frame = tmp_path / "line.json", np.zeros((100, 200, 3), np.uint8)
-    monkeypatch.setenv("DISPLAY", ":0")
-    monkeypatch.setattr(count_bags, "pick_line", lambda _: None)
+FRAME = np.zeros((100, 200, 3), np.uint8)
+
+
+def test_setup_is_drawn_once_then_reused(tmp_path, drawn):
+    f = tmp_path / "line.json"
+    get_setup(FRAME, f)
+    zone, line = get_setup(FRAME, f)
+    assert drawn == ["zone", "line"] and np.allclose(zone, ZONE) and np.allclose(line, LINE)
+    get_setup(FRAME, f, new_line=True)
+    assert drawn[2:] == ["line"]
+    get_setup(FRAME, f, new_zone=True)
+    assert drawn[3:] == ["zone", "line"]
+
+
+def test_old_line_only_file_asks_for_zone_and_line(tmp_path, drawn):
+    f = tmp_path / "line.json"
+    f.write_text('{"line": [0.1, 0.1, 0.5, 0.5]}')
+    get_setup(FRAME, f)
+    assert drawn == ["zone", "line"]
+
+
+def test_nothing_starts_without_zone_and_line(tmp_path, monkeypatch, drawn):
+    f = tmp_path / "line.json"
+    monkeypatch.setattr(count_bags, "pick_line", lambda *_: None)
     with pytest.raises(SystemExit, match="nothing started"):
-        get_line(frame, f)
+        get_setup(FRAME, f)
+    assert not f.exists()
     monkeypatch.delenv("DISPLAY")
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.setattr(count_bags.sys, "platform", "linux")
     with pytest.raises(SystemExit, match="no screen"):
-        get_line(frame, f)
+        get_setup(FRAME, f)
