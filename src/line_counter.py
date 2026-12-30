@@ -7,37 +7,24 @@ def side(a, b, p):
 
 
 class LineCounter:
-    """Counts each track ID once, when it crosses from the back of line a-b to the front."""
+    """Counts each track ID once, as soon as it is past line a-b on the arrow side."""
 
     def __init__(self, a, b):
         self.a, self.b = a, b
-        self.count = 0
         self.numbers = {}
-        self._last = {}
 
-    def is_past(self, point):
-        return side(self.a, self.b, point) > 0
+    @property
+    def count(self):
+        return len(self.numbers)
 
     def update(self, ids, points):
         new = []
         for track_id, point in zip(ids, points):
             track_id = int(track_id)
-            if track_id < 0:
-                continue
-            prev = self._last.get(track_id)
-            self._last[track_id] = point
-            if prev is None or track_id in self.numbers:
-                continue
-            if self._crossed(prev, point):
-                self.count += 1
-                self.numbers[track_id] = self.count
+            if track_id >= 0 and track_id not in self.numbers and side(self.a, self.b, point) > 0:
+                self.numbers[track_id] = self.count + 1
                 new.append(track_id)
         return new
-
-    def _crossed(self, prev, cur):
-        if self.is_past(prev) or not self.is_past(cur):
-            return False
-        return side(prev, cur, self.a) * side(prev, cur, self.b) <= 0
 
 
 def save_setup(path, zone, line, width, height):

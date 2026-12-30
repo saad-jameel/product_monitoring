@@ -1,6 +1,8 @@
 import cv2
 import numpy as np
 
+from line_picker import BLUE
+
 
 class Zone:
     """Polygon in frame pixels: crops the frame for detection and drops boxes outside it."""
@@ -16,6 +18,12 @@ class Zone:
         cv2.fillPoly(mask, [self.points.astype(np.int32)], 1)
         self.area = int(mask.sum())
         self._sum = cv2.integral(mask)
+        outline = np.zeros((height, width), np.uint8)
+        cv2.polylines(outline, [self.points.astype(np.int32)], True, 1, 3)
+        self._outline = np.nonzero(outline)
+
+    def draw(self, frame, opacity):
+        frame[self._outline] = frame[self._outline] * (1 - opacity) + np.array(BLUE) * opacity
 
     def contains(self, point):
         return cv2.pointPolygonTest(self.points, (float(point[0]), float(point[1])), False) >= 0

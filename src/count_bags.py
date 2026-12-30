@@ -10,11 +10,13 @@ import supervision as sv
 from trackers import ByteTrackTracker
 
 from line_counter import LineCounter, load_setup, save_setup
-from line_picker import draw_line, draw_zone, line_in_zone, pick_line, pick_zone
+from line_picker import draw_line, line_in_zone, pick_line, pick_zone
 from zone import Zone
 
-GREY, GREEN, RED = (160, 160, 160), (0, 200, 0), (0, 0, 255)
+GREY, GREEN = (160, 160, 160), (0, 200, 0)
+ZONE_OPACITY = 0.15
 OUTPUT_WIDTH = 1920
+SHAPE = (1.7, 3.6)
 
 
 def load_rfdetr(size, threshold):
@@ -47,8 +49,7 @@ def load_detector(model, size, threshold):
     import torch
 
     print(f"model: {model} {size}, device:", "GPU" if torch.cuda.is_available() else "CPU (slow)")
-    detect = MODELS[model](size, threshold)
-    return lambda frame: detect(frame).with_nms(threshold=0.5, class_agnostic=True)
+    return MODELS[model](size, threshold)
 
 
 def make_tracker(fps, track_threshold):
@@ -57,6 +58,7 @@ def make_tracker(fps, track_threshold):
         lost_track_buffer=60,
         track_activation_threshold=track_threshold,
         high_conf_det_threshold=track_threshold,
+        minimum_iou_threshold=0.5,
     )
 
 
@@ -64,31 +66,39 @@ def bottom_centres(xyxy):
     return [((x1 + x2) / 2, y2) for x1, _, x2, y2 in xyxy.tolist()]
 
 
-def box_style(counter, track_id, point):
+def box_style(counter, track_id):
     number = counter.numbers.get(int(track_id))
-    if number is not None:
-        return GREEN, f"bag {number}"
-    if counter.is_past(point):
-        return RED, f"not counted {track_id}"
-    return GREY, f"id {track_id}"
+    if number is None:
+        return GREY, f"id {track_id}"
+    return GREEN, f"bag {number} (id {track_id})"
+
+
+def clean_boxes(found, shape):
+    """Drops boxes of the wrong shape, then boxes that mostly overlap a better one."""
+    if len(found) == 0:
+        return found
+    w, h = (found.xyxy[:, 2:] - found.xyxy[:, :2]).T
+    ratio = h / np.maximum(w, 1)
+    found = found[(ratio >= shape[0]) & (ratio <= shape[1])]
+    return found.with_nms(threshold=0.5, class_agnostic=True, overlap_metric=sv.OverlapMetric.IOS)
 
 
 def draw(frame, tracked, points, counter, zone):
     for box, track_id, point in zip(tracked.xyxy.astype(int), tracked.tracker_id, points):
         if track_id < 0:
             continue
-        color, label = box_style(counter, track_id, point)
+        color, label = box_style(counter, track_id)
         x1, y1, x2, y2 = box.tolist()
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, 3)
         cv2.circle(frame, tuple(map(int, point)), 6, color, -1)
         cv2.putText(frame, label, (x1, max(y1 - 10, 25)), cv2.FONT_HERSHEY_SIMPLEX, 1, color, 3)
-    draw_zone(frame, zone.points)
+    zone.draw(frame, ZONE_OPACITY)
     draw_line(frame, counter.a, counter.b)
     cv2.putText(frame, f"count: {counter.count}", (30, frame.shape[0] - 40),
                 cv2.FONT_HERSHEY_SIMPLEX, 2, GREEN, 5)
 
 
-def run(video, zone_points, line, detect, output, track_threshold, show=False):
+def run(video, zone_points, line, detect, output, track_threshold, show=False, shape=SHAPE):
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     width, height = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -107,7 +117,7 @@ def run(video, zone_points, line, detect, output, track_threshold, show=False):
             ok, frame = cap.read()
             if not ok:
                 break
-            tracked = tracker.update(zone.detect(frame, detect))
+            tracked = tracker.update(clean_boxes(zone.detect(frame, detect), shape))
             if tracked.tracker_id is None:
                 tracked.tracker_id = np.full(len(tracked), -1)
             points = bottom_centres(tracked.xyxy)
@@ -162,6 +172,8 @@ def main():
     p.add_argument("--size", default="small", choices=["nano", "small", "medium", "large"])
     p.add_argument("--threshold", type=float, default=0.1, help="lowest detection score kept")
     p.add_argument("--track-threshold", type=float, default=0.25, help="score needed to start a track")
+    p.add_argument("--shape", type=float, nargs=2, default=SHAPE, metavar=("MIN", "MAX"),
+                   help="allowed box height divided by width")
     p.add_argument("--output", default="output/counted.mp4")
     p.add_argument("--show", action="store_true", help="show the video while it runs")
     args = p.parse_args()
@@ -177,7 +189,7 @@ def main():
         return
 
     detect = load_detector(args.model, args.size, args.threshold)
-    total = run(args.video, zone, line, detect, args.output, args.track_threshold, args.show)
+    total = run(args.video, zone, line, detect, args.output, args.track_threshold, args.show, args.shape)
     print(f"total: {total}\nvideo: {args.output}")
 
 

@@ -31,14 +31,17 @@ as a function, so another model can replace RF-DETR without touching the rest.
   one file works at any resolution of the same camera view.
 - `Zone` crops the frame to the polygon's bounding box before detection, so bags look larger to the
   model. It then drops boxes mostly outside the polygon or covering most of it.
-- `LineCounter` follows the bottom centre of each box and counts a track ID once, only in the
-  arrow direction and only between the line's ends.
+- `clean_boxes` drops boxes whose height/width does not fit the product (`--shape`), then boxes mostly
+  inside a better one. Without it, two-bag and half-bag boxes make track IDs jump between bags.
+- `LineCounter` follows the bottom centre of each box. A track ID is counted once, as soon as it is on
+  the arrow side of the line, even if first seen there. The line has no ends; the zone limits it.
 - `MODELS` maps `--model` to a loader. A loader returns a function from a BGR image to
   `sv.Detections`; add a model there. Its imports stay inside it, so only the chosen one is loaded.
 - Both models use stock COCO weights, which have no bag class. All classes are kept and overlapping
   boxes merged; filtering by class would drop bags detected as "bottle" or "refrigerator".
 - ByteTrack comes from `trackers`; `supervision` no longer ships it. Its default thresholds
-  (0.6 and 0.7) reject nearly all stock detections of these bags, so both are set lower.
+  (0.6 and 0.7) reject nearly all stock detections of these bags, so both are set lower. Its
+  default overlap (0.1) lets an ID move to a neighbouring bag, so it is raised to 0.5.
 
 ## Where documents live
 

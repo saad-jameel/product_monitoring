@@ -5,39 +5,37 @@ import supervision as sv
 
 import line_picker
 import count_bags
-from count_bags import GREEN, GREY, RED, box_style, get_setup, run
+from count_bags import GREEN, GREY, box_style, clean_boxes, get_setup, run
 from line_counter import LineCounter, load_setup, save_setup
 from zone import Zone
-
-DOWN = ((100, 50), (0, 50))
-
 
 def feed(counter, track_id, *points):
     for p in points:
         counter.update([track_id], [p])
 
 
-def test_counts_once_in_arrow_direction():
+def test_counts_once_when_past_the_line():
     c = LineCounter((0, 50), (100, 50))
-    feed(c, 1, (50, 40), (50, 60), (50, 45), (50, 60))
-    assert c.count == 1
-
-
-def test_ignores_wrong_direction_and_flip_reverses_it():
-    c = LineCounter((0, 50), (100, 50))
-    feed(c, 1, (50, 60), (50, 40))
+    feed(c, 7, (50, 40))
     assert c.count == 0
-    c = LineCounter(*DOWN)
-    feed(c, 1, (50, 60), (50, 40))
-    assert c.count == 1
+    feed(c, 7, (50, 60), (50, 45), (50, 70))
+    assert c.numbers == {7: 1}
 
 
-def test_ignores_crossing_beyond_line_ends_and_untracked():
+def test_counts_object_first_seen_past_the_line_or_beyond_its_ends():
     c = LineCounter((0, 50), (100, 50))
-    feed(c, 1, (150, 40), (150, 60))
-    feed(c, -1, (50, 40), (50, 60))
-    feed(c, 2, (50, 60), (50, 70))
+    feed(c, 1, (50, 60))
+    feed(c, 2, (150, 40), (150, 60))
+    feed(c, -1, (50, 60))
+    assert c.numbers == {1: 1, 2: 2}
+
+
+def test_flipped_line_counts_the_other_side():
+    c = LineCounter((100, 50), (0, 50))
+    feed(c, 1, (50, 60))
     assert c.count == 0
+    feed(c, 1, (50, 40))
+    assert c.count == 1
 
 
 ZONE = [(0, 0), (200, 0), (200, 100), (0, 100)]
@@ -111,12 +109,25 @@ def test_slanted_zone_drops_box_in_the_crop_but_outside_the_polygon():
     assert zone.keep(np.array([[10, 120, 50, 180], [150, 10, 190, 60]], float)).tolist() == [True, False]
 
 
-def test_box_colours_show_waiting_counted_and_missed():
+def test_box_keeps_tracking_id_before_and_after_counting():
     c = LineCounter((0, 50), (100, 50))
-    feed(c, 1, (50, 40), (50, 60))
-    assert box_style(c, 1, (50, 60))[0] == GREEN
-    assert box_style(c, 2, (50, 40))[0] == GREY
-    assert box_style(c, 3, (50, 60))[0] == RED
+    feed(c, 4, (50, 40))
+    assert box_style(c, 4) == (GREY, "id 4")
+    feed(c, 4, (50, 60))
+    assert box_style(c, 4) == (GREEN, "bag 1 (id 4)")
+
+
+def test_clean_boxes_drops_wide_boxes_and_half_bags():
+    boxes = np.array([[0, 0, 100, 250], [0, 100, 60, 240], [0, 0, 300, 250], [200, 0, 300, 250]], float)
+    found = sv.Detections(xyxy=boxes, confidence=np.array([0.5, 0.4, 0.9, 0.3]), class_id=np.array([1, 2, 3, 1]))
+    assert clean_boxes(found, (1.7, 3.6)).xyxy.tolist() == [boxes[0].tolist(), boxes[3].tolist()]
+    assert len(clean_boxes(sv.Detections.empty(), (1.7, 3.6))) == 0
+
+
+def test_zone_outline_is_faint():
+    frame = np.full((100, 200, 3), 100, np.uint8)
+    Zone([(10, 10), (150, 10), (150, 90)], 200, 100).draw(frame, 0.15)
+    assert frame[10, 80].tolist() == [123, 109, 85] and frame[50, 100].tolist() == [100, 100, 100]
 
 
 def test_run_counts_moving_bags_and_ignores_machine_outside_zone(tmp_path):
@@ -185,16 +196,9 @@ def test_nothing_starts_without_zone_and_line(tmp_path, monkeypatch, drawn):
         get_setup(FRAME, f)
 
 
-def test_loaders_share_nms_and_pass_size_and_threshold(monkeypatch):
+def test_model_option_picks_the_loader(monkeypatch):
     pytest.importorskip("torch")
     asked = []
-
-    def loader(size, threshold):
-        asked.append((size, threshold))
-        boxes = np.array([[0, 0, 100, 100], [2, 2, 100, 100], [300, 0, 400, 100]], float)
-        return lambda frame: sv.Detections(xyxy=boxes, confidence=np.array([0.9, 0.5, 0.4]),
-                                           class_id=np.array([1, 2, 1]))
-
-    monkeypatch.setitem(count_bags.MODELS, "yolo26", loader)
-    found = count_bags.load_detector("yolo26", "small", 0.1)(FRAME)
-    assert asked == [("small", 0.1)] and len(found) == 2
+    monkeypatch.setitem(count_bags.MODELS, "yolo26", lambda *a: asked.append(a) or "detector")
+    assert count_bags.load_detector("yolo26", "small", 0.1) == "detector"
+    assert asked == [("small", 0.1)]

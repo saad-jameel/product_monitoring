@@ -1,7 +1,7 @@
 # product_monitoring
 
 Counts products on a conveyor belt: RF-DETR or YOLO26 detects, ByteTrack tracks, and each product is
-counted once when it crosses a line you draw. Only the zone you draw is searched.
+counted once when it is past a line you draw. Only the zone you draw is searched.
 
 ## Install
 
@@ -28,9 +28,8 @@ frame opens twice:
 
 | Box colour | Meaning |
 |---|---|
-| Grey | tracked, has not reached the line |
-| Green | counted |
-| Red | past the line but not counted: missed, or already past when the video started |
+| Grey | tracked, not past the line yet |
+| Green | past the line and counted, with its bag number and tracking ID |
 
 On a GPU machine without a screen, draw them elsewhere first, copy `output/line.json` over, then
 run normally:
@@ -50,6 +49,7 @@ python src/count_bags.py --video path/to/video.mp4
 | `--size` | `small` | `nano`, `small`, `medium` or `large` |
 | `--threshold` | `0.1` | lowest detection score kept |
 | `--track-threshold` | `0.25` | score needed to start tracking an object |
+| `--shape` | `1.7 3.6` | allowed box height divided by width; change it for another product |
 | `--show` | off | watch while it runs |
 
 A GPU is used when PyTorch finds one; otherwise it runs on the CPU, slower.
@@ -66,4 +66,4 @@ YOLO26 (Ultralytics) is AGPL-3.0: a closed commercial product needs their paid l
 these sizes is Apache 2.0.
 
 The model is used as downloaded, not trained on these products. It misses many bags, so the
-count will be low until it is fine-tuned. Any object type that crosses the line is counted.
+count can be wrong until it is fine-tuned. Any object of the right shape past the line is counted.
