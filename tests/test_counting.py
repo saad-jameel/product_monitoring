@@ -183,3 +183,18 @@ def test_nothing_starts_without_zone_and_line(tmp_path, monkeypatch, drawn):
     monkeypatch.setattr(count_bags.sys, "platform", "linux")
     with pytest.raises(SystemExit, match="no screen"):
         get_setup(FRAME, f)
+
+
+def test_loaders_share_nms_and_pass_size_and_threshold(monkeypatch):
+    pytest.importorskip("torch")
+    asked = []
+
+    def loader(size, threshold):
+        asked.append((size, threshold))
+        boxes = np.array([[0, 0, 100, 100], [2, 2, 100, 100], [300, 0, 400, 100]], float)
+        return lambda frame: sv.Detections(xyxy=boxes, confidence=np.array([0.9, 0.5, 0.4]),
+                                           class_id=np.array([1, 2, 1]))
+
+    monkeypatch.setitem(count_bags.MODELS, "yolo26", loader)
+    found = count_bags.load_detector("yolo26", "small", 0.1)(FRAME)
+    assert asked == [("small", 0.1)] and len(found) == 2
