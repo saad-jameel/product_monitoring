@@ -3,6 +3,13 @@
 !/.gitignore
 !/CLAUDE.md
 !/README.md
+!/requirements.txt
+
+!/src/
+!/src/**
+
+!/tests/
+!/tests/**
 
 !/scripts/
 !/scripts/**
