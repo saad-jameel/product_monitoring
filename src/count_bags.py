@@ -11,6 +11,7 @@ from trackers import ByteTrackTracker
 
 from line_counter import LineCounter, load_setup, save_setup
 from line_picker import draw_line, line_in_zone, pick_line, pick_zone
+from smoother import BoxSmoother
 from zone import Zone
 
 GREY, GREEN = (160, 160, 160), (0, 200, 0)
@@ -83,10 +84,8 @@ def clean_boxes(found, shape):
     return found.with_nms(threshold=0.5, class_agnostic=True, overlap_metric=sv.OverlapMetric.IOS)
 
 
-def draw(frame, tracked, points, counter, zone):
-    for box, track_id, point in zip(tracked.xyxy.astype(int), tracked.tracker_id, points):
-        if track_id < 0:
-            continue
+def draw(frame, ids, boxes, points, counter, zone):
+    for track_id, box, point in zip(ids, boxes.astype(int), points):
         color, label = box_style(counter, track_id)
         x1, y1, x2, y2 = box.tolist()
         cv2.rectangle(frame, (x1, y1), (x2, y2), color, 3)
@@ -110,7 +109,7 @@ def run(video, zone_points, line, detect, output, track_threshold, show=False, s
         raise RuntimeError(f"cannot write {output}")
 
     tracker, counter = make_tracker(fps, track_threshold), LineCounter(*line)
-    zone = Zone(zone_points, width, height)
+    zone, smoother = Zone(zone_points, width, height), BoxSmoother(fps)
     index = 0
     try:
         while True:
@@ -118,12 +117,14 @@ def run(video, zone_points, line, detect, output, track_threshold, show=False, s
             if not ok:
                 break
             tracked = tracker.update(clean_boxes(zone.detect(frame, detect), shape))
-            if tracked.tracker_id is None:
-                tracked.tracker_id = np.full(len(tracked), -1)
-            points = bottom_centres(tracked.xyxy)
-            for track_id in counter.update(tracked.tracker_id, points):
+            found_ids = tracked.tracker_id if tracked.tracker_id is not None else []
+            ids, boxes = smoother.update(found_ids, tracked.xyxy)
+            inside = np.array([zone.contains(p) for p in bottom_centres(boxes)], bool)
+            ids, boxes = ids[inside], boxes[inside]
+            points = bottom_centres(boxes)
+            for track_id in counter.update(ids, points):
                 print(f"{index / fps:7.2f}s  bag {counter.numbers[track_id]}  (track {track_id})", flush=True)
-            draw(frame, tracked, points, counter, zone)
+            draw(frame, ids, boxes, points, counter, zone)
             small = cv2.resize(frame, size)
             writer.write(small)
             if show:

@@ -7,6 +7,7 @@ import line_picker
 import count_bags
 from count_bags import GREEN, GREY, box_style, clean_boxes, get_setup, run
 from line_counter import LineCounter, load_setup, save_setup
+from smoother import BoxSmoother
 from zone import Zone
 
 def feed(counter, track_id, *points):
@@ -144,7 +145,7 @@ def test_run_counts_moving_bags_and_ignores_machine_outside_zone(tmp_path):
         n = next(frame_no)
         xs = [n * 5 - 150 * k for k in range(3)] if n % 6 else []
         boxes = [[x, 40, x + 60, 160] for x in xs if 0 <= x <= 580]
-        boxes.append([n * 4, 0, n * 4 + 160, 420])
+        boxes.append([n * 4, 100, n * 4 + 160, 420])
         return sv.Detections(xyxy=np.array(boxes, float), confidence=np.full(len(boxes), 0.3),
                              class_id=np.zeros(len(boxes), int))
 
@@ -202,3 +203,23 @@ def test_model_option_picks_the_loader(monkeypatch):
     monkeypatch.setitem(count_bags.MODELS, "yolo26", lambda *a: asked.append(a) or "detector")
     assert count_bags.load_detector("yolo26", "small", 0.1) == "detector"
     assert asked == [("small", 0.1)]
+
+
+def test_smoother_steadies_a_flipping_edge_and_follows_motion():
+    s, shown = BoxSmoother(fps=24), []
+    for n in range(72):
+        top = 180 if n % 5 == 0 else 100
+        _, boxes = s.update([3], [[n * 4, top, n * 4 + 100, 400]])
+        shown.append(boxes[0])
+    shown = np.array(shown)[30:]
+    assert np.abs(np.diff(shown[:, 1])).max() < 5
+    assert np.abs(shown[:, 0] - np.arange(30, 72) * 4).max() < 8
+
+
+def test_smoother_holds_a_missed_box_briefly_then_drops_it():
+    s = BoxSmoother(fps=24)
+    for n in range(24):
+        s.update([3, -1], [[n * 4, 0, n * 4 + 100, 200], [0, 0, 9, 9]])
+    held = [s.update([], np.empty((0, 4))) for _ in range(13)]
+    assert held[0][0].tolist() == [3] and held[5][1][0][0] > held[0][1][0][0]
+    assert len(held[11][0]) == 1 and len(held[12][0]) == 0
