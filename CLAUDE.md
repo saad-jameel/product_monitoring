@@ -24,7 +24,7 @@ Tests use a fake detector, so they need no weights, GPU or screen.
 
 ## How it works
 
-`count_bags.py` runs each frame through crop to zone → detect → track → count → draw. `run()` takes the detector
+`count_bags.py` runs each frame through crop to zone → detect → clean → track → smooth → count → draw. `run()` takes the detector
 as a function, so another model can replace RF-DETR without touching the rest.
 
 - The zone and line are drawn before the model loads. They are saved as fractions of the frame, so
@@ -33,6 +33,9 @@ as a function, so another model can replace RF-DETR without touching the rest.
   model. It then drops boxes mostly outside the polygon or covering most of it.
 - `clean_boxes` drops boxes whose height/width does not fit the product (`--shape`), then boxes mostly
   inside a better one. Without it, two-bag and half-bag boxes make track IDs jump between bags.
+- `BoxSmoother` steadies each tracked box over the last second and holds it through gaps of up to half
+  a second. The stock model flips between including and leaving out the bag's folded top, so raw boxes
+  jump. Counting and drawing both use the steady box, and only while its bottom centre is in the zone.
 - `LineCounter` follows the bottom centre of each box. A track ID is counted once, as soon as it is on
   the arrow side of the line, even if first seen there. The line has no ends; the zone limits it.
 - `MODELS` maps `--model` to a loader. A loader returns a function from a BGR image to
