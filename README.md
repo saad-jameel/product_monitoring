@@ -1,6 +1,6 @@
 # product_monitoring
 
-Counts products on a conveyor belt: RF-DETR detects, ByteTrack tracks, and each product is
+Counts products on a conveyor belt: RF-DETR or YOLO26 detects, ByteTrack tracks, and each product is
 counted once when it crosses a line you draw. Only the zone you draw is searched.
 
 ## Install
@@ -46,6 +46,7 @@ python src/count_bags.py --video path/to/video.mp4
 | `--new-line` | off | draw only the line again |
 | `--setup-only` | off | save the zone and line, then stop |
 | `--line-file` | `output/line.json` | keep one file per camera |
+| `--model` | `rfdetr` | `rfdetr` or `yolo26` |
 | `--size` | `small` | `nano`, `small`, `medium` or `large` |
 | `--threshold` | `0.1` | lowest detection score kept |
 | `--track-threshold` | `0.25` | score needed to start tracking an object |
@@ -53,7 +54,16 @@ python src/count_bags.py --video path/to/video.mp4
 
 A GPU is used when PyTorch finds one; otherwise it runs on the CPU, slower.
 
+To compare models on the same zone and line, give each run its own output:
+
+```bash
+python src/count_bags.py --video path/to/video.mp4 --model yolo26 --output output/yolo26.mp4
+```
+
 ## Limits
+
+YOLO26 (Ultralytics) is AGPL-3.0: a closed commercial product needs their paid licence. RF-DETR in
+these sizes is Apache 2.0.
 
 The model is used as downloaded, not trained on these products. It misses many bags, so the
 count will be low until it is fine-tuned. Any object type that crosses the line is counted.

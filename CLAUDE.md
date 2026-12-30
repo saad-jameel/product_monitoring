@@ -33,7 +33,9 @@ as a function, so another model can replace RF-DETR without touching the rest.
   model. It then drops boxes mostly outside the polygon or covering most of it.
 - `LineCounter` follows the bottom centre of each box and counts a track ID once, only in the
   arrow direction and only between the line's ends.
-- RF-DETR uses stock COCO weights, which have no bag class. All classes are kept and overlapping
+- `MODELS` maps `--model` to a loader. A loader returns a function from a BGR image to
+  `sv.Detections`; add a model there. Its imports stay inside it, so only the chosen one is loaded.
+- Both models use stock COCO weights, which have no bag class. All classes are kept and overlapping
   boxes merged; filtering by class would drop bags detected as "bottle" or "refrigerator".
 - ByteTrack comes from `trackers`; `supervision` no longer ships it. Its default thresholds
   (0.6 and 0.7) reject nearly all stock detections of these bags, so both are set lower.

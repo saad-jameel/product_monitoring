@@ -6,6 +6,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import supervision as sv
 from trackers import ByteTrackTracker
 
 from line_counter import LineCounter, load_setup, save_setup
@@ -16,19 +17,38 @@ GREY, GREEN, RED = (160, 160, 160), (0, 200, 0), (0, 0, 255)
 OUTPUT_WIDTH = 1920
 
 
-def load_detector(size, threshold):
+def load_rfdetr(size, threshold):
     import rfdetr
-    import torch
 
-    print("device:", "GPU" if torch.cuda.is_available() else "CPU (slow)")
     model = getattr(rfdetr, f"RFDETR{size.capitalize()}")()
 
     def detect(frame):
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        found = model.predict(rgb, threshold=threshold, include_source_image=False)
-        return found.with_nms(threshold=0.5, class_agnostic=True)
+        return model.predict(rgb, threshold=threshold, include_source_image=False)
 
     return detect
+
+
+def load_yolo26(size, threshold):
+    from ultralytics import YOLO
+
+    model = YOLO(f"yolo26{size[0]}.pt")
+
+    def detect(frame):
+        return sv.Detections.from_ultralytics(model.predict(frame, conf=threshold, verbose=False)[0])
+
+    return detect
+
+
+MODELS = {"rfdetr": load_rfdetr, "yolo26": load_yolo26}
+
+
+def load_detector(model, size, threshold):
+    import torch
+
+    print(f"model: {model} {size}, device:", "GPU" if torch.cuda.is_available() else "CPU (slow)")
+    detect = MODELS[model](size, threshold)
+    return lambda frame: detect(frame).with_nms(threshold=0.5, class_agnostic=True)
 
 
 def make_tracker(fps, track_threshold):
@@ -138,6 +158,7 @@ def main():
     p.add_argument("--new-line", action="store_true", help="draw the line again, keep the zone")
     p.add_argument("--new-zone", action="store_true", help="draw the zone and the line again")
     p.add_argument("--setup-only", "--line-only", action="store_true", help="save the zone and line, then exit")
+    p.add_argument("--model", default="rfdetr", choices=list(MODELS))
     p.add_argument("--size", default="small", choices=["nano", "small", "medium", "large"])
     p.add_argument("--threshold", type=float, default=0.1, help="lowest detection score kept")
     p.add_argument("--track-threshold", type=float, default=0.25, help="score needed to start a track")
@@ -155,7 +176,7 @@ def main():
     if args.setup_only:
         return
 
-    detect = load_detector(args.size, args.threshold)
+    detect = load_detector(args.model, args.size, args.threshold)
     total = run(args.video, zone, line, detect, args.output, args.track_threshold, args.show)
     print(f"total: {total}\nvideo: {args.output}")
 
