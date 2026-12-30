@@ -5,11 +5,36 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this repo is
 
 Product monitoring, developed here and delivered as its own branches inside Aeyron's
-`unified-vision-ai` repo. **There is no application code yet**: no build, lint, test or run
-command exists. When the first code lands, add the real commands and the architecture here.
+`unified-vision-ai` repo. It counts products on a conveyor belt in a recorded video.
 
 `unified-vision-ai` is a live application (`restaurant-ai`: DeepStream people analytics on a
 Jetson Orin NX, in Docker). Its code is on the org branch `ai-first-version`, not in this repo.
+
+## Running
+
+From the repo root, inside a venv with `requirements.txt` installed. Options are in `README.md`.
+
+```bash
+python src/count_bags.py --video <file>
+python -m pytest -q
+python -m pytest -q tests/test_counting.py::test_counts_once_in_arrow_direction
+```
+
+Tests use a fake detector, so they need no weights, GPU or screen.
+
+## How it works
+
+`count_bags.py` runs each frame through detect → track → count → draw. `run()` takes the detector
+as a function, so another model can replace RF-DETR without touching the rest.
+
+- The line is drawn before the model loads. It is saved as fractions of the frame, so one file
+  works at any resolution of the same camera view.
+- `LineCounter` follows the bottom centre of each box and counts a track ID once, only in the
+  arrow direction and only between the line's ends.
+- RF-DETR uses stock COCO weights, which have no bag class. All classes are kept and overlapping
+  boxes merged; filtering by class would drop bags detected as "bottle" or "refrigerator".
+- ByteTrack comes from `trackers`; `supervision` no longer ships it. Its default thresholds
+  (0.6 and 0.7) reject nearly all stock detections of these bags, so both are set lower.
 
 ## Where documents live
 
